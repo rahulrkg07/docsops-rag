@@ -1,0 +1,28 @@
+{"id": "q01", "type": "identifier", "question": "What does pool.waiting above 20 mean for payments-api?", "source": "runbook-payments-api-high-latency.md", "evidence": "pool.waiting"}
+{"id": "q02", "type": "paraphrase", "question": "Checkout is really slow, what should I check first?", "source": "runbook-payments-api-high-latency.md", "evidence": "connection pool"}
+{"id": "q03", "type": "identifier", "question": "What is the maximum value for DB_POOL_MAX per replica?", "source": "runbook-payments-api-high-latency.md", "evidence": "DB_POOL_MAX"}
+{"id": "q04", "type": "paraphrase", "question": "Fraud checks are timing out and blocking payments. How can we keep taking orders?", "source": "runbook-payments-api-high-latency.md", "evidence": "fail_open"}
+{"id": "q05", "type": "identifier", "question": "Why do consumers log CommitFailedException?", "source": "runbook-kafka-consumer-lag.md", "evidence": "CommitFailedException"}
+{"id": "q06", "type": "paraphrase", "question": "Only a couple of partitions are falling behind while the rest are fine. Why, and will adding consumers help?", "source": "runbook-kafka-consumer-lag.md", "evidence": "hot key"}
+{"id": "q07", "type": "paraphrase", "question": "Can I skip to the newest messages to clear the backlog quickly?", "source": "runbook-kafka-consumer-lag.md", "evidence": "latest"}
+{"id": "q08", "type": "identifier", "question": "How many partitions does the order-events topic have?", "source": "runbook-kafka-consumer-lag.md", "evidence": "48 partitions"}
+{"id": "q09", "type": "identifier", "question": "What does NXDOMAIN for _acme-challenge mean during renewal?", "source": "runbook-tls-certificate-rotation.md", "evidence": "NXDOMAIN"}
+{"id": "q10", "type": "paraphrase", "question": "The HTTPS certificate on the storefront is about to expire. How do I force it to renew?", "source": "runbook-tls-certificate-rotation.md", "evidence": "renew.now"}
+{"id": "q11", "type": "paraphrase", "question": "Do I need to restart the gateway pods after a new cert is issued?", "source": "runbook-tls-certificate-rotation.md", "evidence": "every 5 minutes"}
+{"id": "q12", "type": "identifier", "question": "What happened in INC-2291?", "source": "postmortem-2026-03-cache-stampede.md", "evidence": "stampede"}
+{"id": "q13", "type": "paraphrase", "question": "Why did the database melt down after Redis lost all its data?", "source": "postmortem-2026-03-cache-stampede.md", "evidence": "concurrent"}
+{"id": "q14", "type": "paraphrase", "question": "How did we finally recover the product catalog during the outage in March?", "source": "postmortem-2026-03-cache-stampede.md", "evidence": "rate limit"}
+{"id": "q15", "type": "paraphrase", "question": "What fix was made so that many simultaneous misses on one key only hit the database once?", "source": "postmortem-2026-03-cache-stampede.md", "evidence": "single-flight"}
+{"id": "q16", "type": "identifier", "question": "Which metric alerts on search_ranking_fallback_total?", "source": "postmortem-2026-06-config-push.md", "evidence": "search_ranking_fallback_total"}
+{"id": "q17", "type": "paraphrase", "question": "Why didn't any alert fire when search results stopped being ranked?", "source": "postmortem-2026-06-config-push.md", "evidence": "HTTP 200"}
+{"id": "q18", "type": "paraphrase", "question": "How are configuration changes rolled out now to avoid hitting every server at once?", "source": "postmortem-2026-06-config-push.md", "evidence": "1% of pods"}
+{"id": "q19", "type": "paraphrase", "question": "Why did a client get far more requests through than their limit when the gateway scaled out?", "source": "design-doc-rate-limiter.md", "evidence": "replicas"}
+{"id": "q20", "type": "paraphrase", "question": "Why was a token bucket rejected for the rate limiter?", "source": "design-doc-rate-limiter.md", "evidence": "token bucket"}
+{"id": "q21", "type": "identifier", "question": "When does ratelimit_fail_open_total increase?", "source": "design-doc-rate-limiter.md", "evidence": "ratelimit_fail_open_total"}
+{"id": "q22", "type": "paraphrase", "question": "How do we avoid processing the same order event twice?", "source": "design-doc-event-sourcing-orders.md", "evidence": "event_id"}
+{"id": "q23", "type": "paraphrase", "question": "Loading a long-running subscription order is slow because of replay. What's the optimization?", "source": "design-doc-event-sourcing-orders.md", "evidence": "snapshot"}
+{"id": "q24", "type": "paraphrase", "question": "How long does it take to rebuild the read models from scratch?", "source": "design-doc-event-sourcing-orders.md", "evidence": "6 hours"}
+{"id": "q25", "type": "paraphrase", "question": "I just got paged. What should I do in the first few minutes?", "source": "onboarding-oncall-guide.md", "evidence": "Acknowledge"}
+{"id": "q26", "type": "paraphrase", "question": "Who is allowed to lead a SEV-1 incident?", "source": "onboarding-oncall-guide.md", "evidence": "incident commander"}
+{"id": "q27", "type": "paraphrase", "question": "What is the deadline for writing a postmortem?", "source": "onboarding-oncall-guide.md", "evidence": "5 business days"}
+{"id": "q28", "type": "identifier", "question": "How often should updates be posted in #inc-payments?", "source": "runbook-payments-api-high-latency.md", "evidence": "30 minutes"}

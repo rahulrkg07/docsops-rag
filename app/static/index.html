@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DocsOps RAG</title>
+<style>
+  :root { --bg:#0f1115; --panel:#171a21; --line:#2a2f3a; --text:#e6e8ec; --muted:#9aa3b2; --accent:#6ea8fe; --ok:#4cc38a; --warn:#f5a524; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.55 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--text); }
+  main { max-width: 920px; margin: 0 auto; padding: 32px 20px 64px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 24px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; }
+  input, select, button, textarea { font: inherit; color: var(--text); background: var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
+  input[type=text] { flex: 1 1 360px; }
+  button { background: var(--accent); color:#0b1020; border:0; font-weight:600; cursor:pointer; }
+  button:disabled { opacity:.5; cursor:default; }
+  .panel { background: var(--panel); border:1px solid var(--line); border-radius:10px; padding:16px; margin-top:16px; }
+  #answer { white-space: pre-wrap; min-height: 2em; }
+  .cite { color: var(--accent); cursor: pointer; font-weight: 600; }
+  .meta { display:flex; gap:14px; flex-wrap:wrap; color:var(--muted); font-size:13px; margin-top:12px; }
+  .badge { padding:2px 8px; border-radius:999px; border:1px solid var(--line); }
+  .badge.hit { color: var(--ok); border-color: var(--ok); }
+  .src { border-top:1px solid var(--line); padding:10px 0; }
+  .src:first-child { border-top:0; }
+  .src.flash { background: #1e2633; }
+  .src h3 { font-size:14px; margin:0 0 2px; }
+  .src .path { color: var(--muted); font-size: 12px; }
+  .src p { margin: 6px 0 0; color:#c8cdd6; font-size: 13px; }
+  details summary { cursor:pointer; color: var(--muted); }
+  textarea { width:100%; min-height:120px; margin-top:8px; }
+  .err { color: var(--warn); }
+</style>
+</head>
+<body>
+<main>
+  <h1>DocsOps RAG</h1>
+  <p class="sub">Ask questions about your runbooks, postmortems and design docs. Answers are grounded in your documents and cited.</p>
+
+  <form id="ask" class="row">
+    <input id="tenant" type="text" value="demo" style="flex:0 0 120px" aria-label="Tenant" title="Tenant">
+    <input id="q" type="text" placeholder="e.g. Checkout is slow, what should I check first?" aria-label="Question" required>
+    <select id="mode" aria-label="Retrieval mode">
+      <option value="hybrid">hybrid</option><option value="vector">vector</option><option value="keyword">keyword</option>
+    </select>
+    <button id="go">Ask</button>
+  </form>
+
+  <div class="panel">
+    <div id="answer" aria-live="polite"></div>
+    <div class="meta" id="meta"></div>
+  </div>
+
+  <div class="panel" id="sources-panel" hidden>
+    <strong>Sources</strong>
+    <div id="sources"></div>
+  </div>
+
+  <div class="panel">
+    <details>
+      <summary>Add a document</summary>
+      <input id="uri" type="text" placeholder="source URI, e.g. runbooks/redis.md" style="width:100%;margin-top:8px">
+      <textarea id="content" placeholder="# Title&#10;&#10;## Section&#10;Markdown content..."></textarea>
+      <div class="row" style="margin-top:8px"><button id="add" type="button">Index document</button><span id="addres" class="meta"></span></div>
+    </details>
+  </div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+let sources = [];
+
+function renderAnswer(text) {
+  const el = $("answer");
+  el.textContent = "";
+  // Turn [n] markers into clickable citations without using innerHTML on model output.
+  text.split(/(\[\d{1,2}\])/).forEach(part => {
+    const m = part.match(/^\[(\d{1,2})\]$/);
+    if (m) {
+      const s = document.createElement("span");
+      s.className = "cite"; s.textContent = part;
+      s.onclick = () => flash(+m[1]);
+      el.appendChild(s);
+    } else el.appendChild(document.createTextNode(part));
+  });
+}
+
+function flash(n) {
+  const node = document.querySelector(`[data-idx="${n}"]`);
+  if (!node) return;
+  node.scrollIntoView({behavior: "smooth", block: "center"});
+  node.classList.add("flash"); setTimeout(() => node.classList.remove("flash"), 1200);
+}
+
+function renderSources(list) {
+  sources = list;
+  $("sources-panel").hidden = !list.length;
+  const box = $("sources"); box.textContent = "";
+  for (const s of list) {
+    const d = document.createElement("div"); d.className = "src"; d.dataset.idx = s.index;
+    const h = document.createElement("h3"); h.textContent = `[${s.index}] ${s.title}`;
+    const p = document.createElement("div"); p.className = "path"; p.textContent = `${s.source_uri} · ${s.section}`;
+    const t = document.createElement("p"); t.textContent = s.snippet + (s.snippet.length >= 300 ? "…" : "");
+    d.append(h, p, t); box.appendChild(d);
+  }
+}
+
+function renderMeta(done) {
+  const m = $("meta"); m.textContent = "";
+  const add = (txt, cls) => { const b = document.createElement("span"); b.className = "badge " + (cls||""); b.textContent = txt; m.appendChild(b); };
+  add(`cache: ${done.cache}${done.cache_similarity && done.cache !== "exact" ? " (" + done.cache_similarity + ")" : ""}`, done.cache !== "miss" ? "hit" : "");
+  add(done.grounded ? "grounded" : "not grounded", done.grounded ? "hit" : "");
+  for (const [k, v] of Object.entries(done.timings_ms || {})) add(`${k}: ${v} ms`);
+}
+
+$("ask").onsubmit = async (e) => {
+  e.preventDefault();
+  $("go").disabled = true; renderAnswer(""); $("meta").textContent = ""; renderSources([]);
+  let text = "";
+  try {
+    const resp = await fetch(`/v1/tenants/${encodeURIComponent($("tenant").value)}/query`, {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({question: $("q").value, mode: $("mode").value, stream: true}),
+    });
+    if (!resp.ok) throw new Error(`${resp.status} ${await resp.text()}`);
+    const reader = resp.body.getReader(); const dec = new TextDecoder(); let buf = "";
+    while (true) {
+      const {value, done} = await reader.read(); if (done) break;
+      buf += dec.decode(value, {stream: true});
+      let i;
+      while ((i = buf.indexOf("\n\n")) >= 0) {
+        const frame = buf.slice(0, i); buf = buf.slice(i + 2);
+        const line = frame.split("\n").find(l => l.startsWith("data: "));
+        if (!line) continue;
+        const ev = JSON.parse(line.slice(6));
+        if (ev.type === "sources") renderSources(ev.sources);
+        else if (ev.type === "token") { text += ev.text; renderAnswer(text); }
+        else if (ev.type === "done") { renderAnswer(ev.answer); if (ev.cache !== "miss") renderSources(ev.citations); renderMeta(ev); }
+        else if (ev.type === "error") { $("answer").innerHTML = ""; $("answer").append(Object.assign(document.createElement("span"), {className:"err", textContent: ev.message})); }
+      }
+    }
+  } catch (err) {
+    $("answer").textContent = "Error: " + err.message;
+  } finally { $("go").disabled = false; }
+};
+
+$("add").onclick = async () => {
+  $("addres").textContent = "indexing…";
+  const r = await fetch(`/v1/tenants/${encodeURIComponent($("tenant").value)}/documents/text`, {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({source_uri: $("uri").value || "untitled.md", content: $("content").value}),
+  });
+  $("addres").textContent = JSON.stringify(await r.json());
+};
+</script>
+</body>
+</html>

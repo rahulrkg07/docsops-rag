@@ -1,0 +1,56 @@
+# Full stack: API + 2 ingestion workers + Postgres/pgvector + Redis + Prometheus.
+#   cp .env.example .env   # add ANTHROPIC_API_KEY
+#   docker compose up --build
+x-app: &app
+  build: .
+  env_file: .env
+  environment:
+    DOCSOPS_DATABASE_URL: postgresql://postgres:postgres@postgres:5432/docsops
+    DOCSOPS_REDIS_URL: redis://redis:6379/0
+  depends_on:
+    postgres: { condition: service_healthy }
+    redis: { condition: service_healthy }
+
+services:
+  api:
+    <<: *app
+    ports: ["8000:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz')"]
+      interval: 10s
+      retries: 5
+
+  worker:
+    <<: *app
+    command: ["python", "-m", "app.ingestion.worker"]
+    deploy:
+      replicas: 2   # horizontal scale-out: consumer group splits jobs between replicas
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: docsops
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports: ["6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+
+  prometheus:
+    image: prom/prometheus:v2.53.0
+    volumes: [./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro]
+    ports: ["9090:9090"]
+
+volumes:
+  pgdata:
