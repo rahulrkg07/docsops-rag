@@ -1,0 +1,38 @@
+name: CI
+on: [push, pull_request]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env: { POSTGRES_PASSWORD: postgres, POSTGRES_DB: docsops }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 5s --health-retries 10
+    env:
+      DOCSOPS_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/docsops
+      DOCSOPS_EMBEDDER: hash
+      DOCSOPS_LLM_PROVIDER: extractive
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -e ".[dev]"
+      - run: ruff check . && ruff format --check .
+      - run: pytest -q
+      # Retrieval regression gate: fails the build if hybrid hit@5 drops below the floor.
+      - run: python -m eval.run_eval
+      - run: |
+          python - <<'PY'
+          import glob, json
+          r = json.load(open(sorted(glob.glob("eval/results/*.json"))[-1]))
+          hit5 = r["retrieval"]["hybrid (RRF)"]["overall"]["hit@5"]
+          print("hybrid hit@5 =", hit5)
+          assert hit5 >= 0.85, "retrieval quality regressed"
+          PY
