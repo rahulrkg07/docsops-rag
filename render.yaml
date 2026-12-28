@@ -1,0 +1,54 @@
+# Render Blueprint: one-click deploy of the public demo.
+# Dashboard -> New -> Blueprint -> pick this repo. Render asks for the `sync: false` values.
+# Postgres lives on Neon (free tier, pgvector, no expiry). Full guide: docs/DEPLOY.md
+services:
+  - type: web
+    name: docsops-rag
+    runtime: docker
+    plan: free
+    healthCheckPath: /healthz
+    envVars:
+      # --- secrets you paste in at deploy time ---
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: DOCSOPS_DATABASE_URL   # Neon connection string (the direct one, not "-pooler")
+        sync: false
+      # --- wired up automatically ---
+      - key: DOCSOPS_REDIS_URL
+        fromService:
+          type: keyvalue
+          name: docsops-cache
+          property: connectionString
+      - key: DOCSOPS_ADMIN_TOKEN    # random; find it in the service's Environment tab
+        generateValue: true
+      # --- demo configuration ---
+      - key: DOCSOPS_INGEST_MODE    # no separate worker on the free plan: index inline
+        value: inline
+      - key: DOCSOPS_SEED_TENANT    # index sample_docs/ into tenant "demo" at startup
+        value: demo
+      - key: DOCSOPS_EMBEDDER
+        value: local
+      - key: DOCSOPS_RERANKER       # off to fit in 512 MB; turn on with a bigger instance
+        value: none
+      - key: DOCSOPS_LLM_EFFORT
+        value: medium
+      - key: DOCSOPS_LLM_MAX_TOKENS
+        value: "1500"
+      - key: DOCSOPS_DAILY_QUERY_LIMIT        # hard cap on Claude calls per day (cost ceiling)
+        value: "200"
+      - key: DOCSOPS_RATE_LIMIT_PER_IP_PER_MINUTE
+        value: "6"
+      - key: DOCSOPS_TRUSTED_PROXY_HOPS
+        value: "1"
+      - key: DOCSOPS_DB_POOL_MIN
+        value: "1"
+      - key: DOCSOPS_DB_POOL_MAX
+        value: "5"
+      - key: WEB_CONCURRENCY
+        value: "1"
+
+  - type: keyvalue
+    name: docsops-cache
+    plan: free
+    ipAllowList: []   # internal connections only
+    maxmemoryPolicy: allkeys-lru

@@ -11,10 +11,15 @@ from app.config import Settings
 from app.generation.llm import LLM, LLMRefusal
 from app.generation.prompts import SYSTEM_PROMPT
 from app.observability import Timings, log
+from app.ratelimit import DailyBudget
 from app.retrieval.embeddings import Embedder
 from app.retrieval.search import RetrievedChunk, Retriever
 
 _CITE = re.compile(r"\[(\d{1,2})\]")
+BUDGET_EXHAUSTED = (
+    "This demo has reached its daily question limit. Previously asked questions are still "
+    "answered from the cache; please try again tomorrow."
+)
 NO_CONTEXT_ANSWER = "I couldn't find anything relevant in the indexed documentation."
 
 
@@ -26,12 +31,14 @@ class RAGService:
         retriever: Retriever,
         llm: LLM,
         cache: SemanticCache,
+        budget: DailyBudget | None = None,
     ):
         self.s = settings
         self.embedder = embedder
         self.retriever = retriever
         self.llm = llm
         self.cache = cache
+        self.budget = budget
 
     def config_key(self, mode: str, top_k: int, rerank: bool) -> str:
         """Answers depend on retrieval params, model and prompt, so all of them are part of
@@ -78,6 +85,12 @@ class RAGService:
             if not chunks:
                 yield {"type": "token", "text": NO_CONTEXT_ANSWER}
                 yield self._done(NO_CONTEXT_ANSWER, [], t, start, cache="miss")
+                return
+
+            # The budget is spent only here, right before the paid call: cache hits stay free
+            # and keep working after the daily limit is reached.
+            if self.budget is not None and not await self.budget.consume():
+                yield {"type": "error", "message": BUDGET_EXHAUSTED}
                 return
 
             parts: list[str] = []

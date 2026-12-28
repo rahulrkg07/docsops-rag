@@ -1,6 +1,6 @@
 """Incremental, idempotent indexing.
 
-Key properties (each one is an interview talking point):
+Key properties:
   * Idempotent upsert: re-uploading identical content is a no-op (document-level SHA-256).
   * Incremental re-index: when a doc changes, only chunks whose content hash changed are
     re-embedded; unchanged chunks reuse their stored vectors. Editing one paragraph of a

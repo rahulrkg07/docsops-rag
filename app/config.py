@@ -58,8 +58,23 @@ class Settings(BaseSettings):
     cache_lock_ttl_ms: int = 30_000
     cache_lock_wait_ms: int = 15_000
 
-    # --- rate limiting ---
-    rate_limit_per_minute: int = 120
+    # --- rate limiting / public-demo protection ---
+    rate_limit_per_minute: int = 120  # per tenant, across all replicas
+    rate_limit_per_ip_per_minute: int = 0  # 0 = off. Per client IP (public demos).
+    # How many reverse proxies sit in front of the app. With 1 (e.g. Render, Fly), the client
+    # IP is the last X-Forwarded-For entry, the one the trusted proxy appended. 0 = use the
+    # socket peer address and ignore the header (it can be spoofed).
+    trusted_proxy_hops: int = 0
+    daily_query_limit: int = 0  # 0 = unlimited. Global cap on LLM-backed queries per UTC day.
+
+    # When set, uploads and deletes require the header `X-Admin-Token: <value>`. Queries stay
+    # public. Use this for any deployment that strangers can reach.
+    admin_token: str | None = None
+
+    # Index these markdown files into this tenant at startup (idempotent: unchanged files are
+    # skipped). Handy for demos on hosts with ephemeral or resettable storage.
+    seed_tenant: str | None = None
+    seed_dir: str = "sample_docs"
 
 
 @lru_cache

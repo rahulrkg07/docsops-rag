@@ -1,5 +1,7 @@
 """FastAPI service. Run: uvicorn app.main:app --reload"""
 
+import asyncio
+import hmac
 import json
 import uuid
 from contextlib import asynccontextmanager
@@ -7,7 +9,7 @@ from pathlib import Path
 from typing import Literal
 
 import redis.asyncio as redis
-from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi import Path as PathParam
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
@@ -20,9 +22,9 @@ from app.generation.llm import build_llm
 from app.ingestion.parsers import UnsupportedFileType, guess_title, normalize_text, parse_bytes
 from app.ingestion.pipeline import delete_document, index_document, upsert_document
 from app.ingestion.worker import enqueue
-from app.observability import RATE_LIMITED, configure_logging
+from app.observability import RATE_LIMITED, configure_logging, log
 from app.rag import RAGService
-from app.ratelimit import RateLimiter
+from app.ratelimit import DailyBudget, RateLimiter
 from app.retrieval.embeddings import build_embedder
 from app.retrieval.reranker import build_reranker
 from app.retrieval.search import Retriever
@@ -46,7 +48,11 @@ async def lifespan(app: FastAPI):
     app.state.embedder = embedder
     app.state.cache = cache
     app.state.limiter = RateLimiter(r, s.rate_limit_per_minute)
-    app.state.rag = RAGService(s, embedder, retriever, build_llm(s), cache)
+    app.state.ip_limiter = RateLimiter(r, s.rate_limit_per_ip_per_minute)
+    app.state.budget = DailyBudget(r, s.daily_query_limit)
+    app.state.rag = RAGService(s, embedder, retriever, build_llm(s), cache, app.state.budget)
+    if s.seed_tenant:
+        await seed(s.seed_tenant, Path(s.seed_dir))
     try:
         yield
     finally:
@@ -54,8 +60,46 @@ async def lifespan(app: FastAPI):
         await r.aclose()
 
 
+async def seed(tenant: str, directory: Path) -> None:
+    """Index every markdown file in `directory` into `tenant`. Unchanged files are no-ops."""
+    s = app.state.settings
+    files = await asyncio.to_thread(
+        lambda: [(p.name, p.read_bytes()) for p in sorted(directory.glob("*.md"))]
+    )
+    for name, data in files:
+        text = parse_bytes(name, data)
+        up = await upsert_document(app.state.pool, tenant, name, guess_title(name, text), text)
+        if up.changed:
+            await index_document(
+                app.state.pool,
+                app.state.embedder,
+                s,
+                up.document_id,
+                up.version,
+                invalidator=app.state.cache,
+            )
+    log.info("seeded tenant=%s from %s", tenant, directory)
+
+
 app = FastAPI(title="DocsOps RAG", version="0.1.0", lifespan=lifespan)
 Tenant = PathParam(..., pattern=TENANT_RE)
+
+
+async def require_admin(x_admin_token: str | None = Header(None)) -> None:
+    """Write endpoints are open in dev and locked behind a token on public deployments."""
+    expected = app.state.settings.admin_token
+    if expected and not (x_admin_token and hmac.compare_digest(x_admin_token, expected)):
+        raise HTTPException(401, "admin token required for this operation")
+
+
+def client_ip(request: Request) -> str:
+    hops = app.state.settings.trusted_proxy_hops
+    forwarded = [
+        p.strip() for p in request.headers.get("x-forwarded-for", "").split(",") if p.strip()
+    ]
+    if hops > 0 and len(forwarded) >= hops:
+        return forwarded[-hops]
+    return request.client.host if request.client else "unknown"
 
 
 # ---------------------------------------------------------------- ingestion
@@ -88,7 +132,7 @@ async def _ingest(tenant: str, source_uri: str, title: str, text: str) -> dict:
     return {**body, "status": "queued"}
 
 
-@app.post("/v1/tenants/{tenant}/documents", status_code=202)
+@app.post("/v1/tenants/{tenant}/documents", status_code=202, dependencies=[Depends(require_admin)])
 async def upload_document(
     tenant: str = Tenant,
     file: UploadFile = File(...),
@@ -105,7 +149,9 @@ async def upload_document(
     return await _ingest(tenant, uri, guess_title(uri, text), text)
 
 
-@app.post("/v1/tenants/{tenant}/documents/text", status_code=202)
+@app.post(
+    "/v1/tenants/{tenant}/documents/text", status_code=202, dependencies=[Depends(require_admin)]
+)
 async def upload_text(doc: TextDocument, tenant: str = Tenant):
     text = normalize_text(doc.content)
     return await _ingest(
@@ -140,7 +186,11 @@ async def get_document(document_id: uuid.UUID, tenant: str = Tenant):
     return {**dict(r), "id": str(r["id"]), "updated_at": r["updated_at"].isoformat()}
 
 
-@app.delete("/v1/tenants/{tenant}/documents/{document_id}", status_code=204)
+@app.delete(
+    "/v1/tenants/{tenant}/documents/{document_id}",
+    status_code=204,
+    dependencies=[Depends(require_admin)],
+)
 async def remove_document(document_id: uuid.UUID, tenant: str = Tenant):
     if not await delete_document(app.state.pool, tenant, document_id, app.state.cache):
         raise HTTPException(404, "document not found")
@@ -156,11 +206,28 @@ class QueryRequest(BaseModel):
     stream: bool = False
 
 
-async def rate_limited(tenant: str = Tenant) -> str:
-    if not await app.state.limiter.allow(tenant):
+async def rate_limited(request: Request, tenant: str = Tenant) -> str:
+    allowed = await app.state.limiter.allow(tenant) and await app.state.ip_limiter.allow(
+        f"ip:{client_ip(request)}"
+    )
+    if not allowed:
         RATE_LIMITED.inc()
         raise HTTPException(429, "rate limit exceeded", headers={"Retry-After": "60"})
     return tenant
+
+
+@app.get("/v1/info")
+async def info():
+    """What the web UI needs to know about this deployment."""
+    s = app.state.settings
+    return {
+        "read_only": bool(s.admin_token),
+        "default_tenant": s.seed_tenant or "demo",
+        "llm": app.state.rag.llm.name,
+        "model": s.llm_model if app.state.rag.llm.name == "claude" else None,
+        "daily_query_limit": s.daily_query_limit or None,
+        "queries_used_today": await app.state.budget.used_today() if s.daily_query_limit else None,
+    }
 
 
 @app.post("/v1/tenants/{tenant}/query")

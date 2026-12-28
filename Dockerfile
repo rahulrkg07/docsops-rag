@@ -18,5 +18,8 @@ COPY sample_docs ./sample_docs
 RUN useradd --create-home --uid 10001 app && chown -R app /srv /models
 USER app
 
+# Hosts like Render, Fly and Railway inject PORT; WEB_CONCURRENCY sets uvicorn workers. Each
+# worker loads its own copy of the embedding model, so keep 1 on small (512 MB) instances.
+ENV PORT=8000 WEB_CONCURRENCY=1
 EXPOSE 8000
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2"]
+CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers $WEB_CONCURRENCY"]

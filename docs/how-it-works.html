@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How DocsOps RAG works</title>
+<meta name="claude:search" content="An interactive guide to a production RAG engine, written for someone who knows what RAG is but not how it works inside. Step through one real question as it moves through rate limiting, embeddings, a semantic cache, hybrid search, rank fusion and Claude, then see how documents are ingested, cached and evaluated. Bold white and black pages with a vermilion accent, a clickable pipeline, worked examples with real numbers and a file map.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sofia+Sans+Condensed:wght@700;800&family=Instrument+Sans:wght@400;600&family=JetBrains+Mono:wght@400&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#120d0b);--ink:light-dark(#111111,#f3ece8);--mut:light-dark(#5a5a5a,#b5a9a3);--acc:light-dark(#ff4a1c,#ff6a40);--soft:light-dark(#f3f1ef,#1f1714);--line:light-dark(#dedad6,#3a2c26);--code:light-dark(#f6f3f0,#1b1310);--ok:light-dark(#0a7a3d,#4fd18b)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16.5px/1.6 "Instrument Sans",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Sofia Sans Condensed","Arial Narrow",sans-serif;font-weight:800;line-height:1.05;margin:0}
+h1{font-size:clamp(36px,6vw,58px)}
+h2{font-size:clamp(30px,4.4vw,46px);margin-bottom:14px}
+h3{font-size:24px;margin-bottom:6px}
+p{margin:0 0 12px;max-width:70ch}
+a{color:inherit}
+code,pre{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:13.5px}
+code{background:var(--code);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+pre{background:var(--code);padding:14px;border-radius:8px;overflow-x:auto;margin:10px 0;line-height:1.5}
+.band{padding-block:clamp(28px,4vw,64px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.lead{font-size:18px;color:var(--mut);max-width:62ch}
+.nav{display:flex;gap:18px;overflow-x:auto;padding:12px max(5vw,16px);border-bottom:1px solid var(--line);font-size:14.5px;white-space:nowrap}
+.nav a{text-decoration:none;color:var(--mut)}.nav a:hover{color:var(--acc)}
+.hero{background:var(--acc);color:#fff}
+.hero .lead{color:#fff;opacity:.92}
+.hero h1{margin-bottom:12px}
+.dark{background:light-dark(#111,#000);color:#f3ece8}
+.dark .lead,.dark .mut{color:#c9bdb7}
+.dark code{background:#2a2220;color:#fff}
+.mut{color:var(--mut)}
+.small{font-size:14px}
+/* pipeline explorer */
+.explorer{display:grid;grid-template-columns:minmax(0,300px) minmax(0,1fr);gap:28px;margin-top:28px;align-items:start}
+@media(max-width:820px){.explorer{grid-template-columns:minmax(0,1fr)}}
+.steps{list-style:none;margin:0;padding:0;position:relative}
+.steps::before{content:"";position:absolute;left:21px;top:20px;bottom:20px;width:6px;background:#fff;opacity:.35;border-radius:3px}
+.steps button{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:12px;width:100%;min-height:46px;padding:6px 8px;border-radius:8px;cursor:pointer;color:#fff;font-weight:600;position:relative}
+.steps button:focus-visible{outline:3px solid #fff;outline-offset:2px}
+.dot{flex:none;width:30px;height:30px;border-radius:50%;background:#fff;color:var(--acc);display:grid;place-items:center;font-size:13px;font-weight:700;margin-left:6px;border:3px solid #fff}
+.steps button[aria-current=true]{background:rgba(0,0,0,.18)}
+.steps button[aria-current=true] .dot{background:#111;color:#fff;border-color:#111}
+.steps button.done .dot{background:#ffd5c8}
+.panel{background:var(--bg);color:var(--ink);border-radius:14px;padding:clamp(18px,3vw,30px);box-shadow:0 18px 40px rgba(0,0,0,.18)}
+.panel h3{font-size:30px}
+.panel .file{display:inline-block;font-family:"JetBrains Mono",monospace;font-size:13px;background:var(--soft);padding:3px 8px;border-radius:6px;margin-bottom:12px}
+.panel .controls{display:flex;gap:10px;margin-top:18px;flex-wrap:wrap}
+.btn{font:600 15px "Instrument Sans",sans-serif;min-height:44px;padding:0 18px;border-radius:8px;border:2px solid var(--ink);background:var(--bg);color:var(--ink);cursor:pointer}
+.btn.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+.btn:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.btn:disabled{opacity:.4;cursor:default}
+.why{border-left:4px solid var(--acc);padding:4px 0 4px 14px;margin-top:14px}
+.why b{color:var(--acc)}
+/* rows */
+.rows{display:grid;gap:6px;margin:10px 0}
+.row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;font-size:14px}
+.bar{height:22px;border-radius:4px;background:var(--soft);position:relative;overflow:hidden}
+.bar span{position:absolute;inset:0 auto 0 0;background:var(--acc)}
+.bar em{position:absolute;left:8px;top:1px;font-style:normal;font-size:13px;white-space:nowrap;color:var(--ink);mix-blend-mode:normal}
+.bar.on em{color:#fff}
+.tag{font-size:12.5px;padding:2px 8px;border-radius:999px;background:var(--soft);white-space:nowrap}
+.tag.good{background:#0a7a3d;color:#fff}.tag.bad{background:#b3261e;color:#fff}
+table{border-collapse:collapse;width:100%;font-size:14.5px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600;color:var(--mut)}
+.scroll{overflow-x:auto}
+/* grids */
+.g2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:24px}
+.g3{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:20px}
+.card{background:var(--soft);border-radius:12px;padding:20px}
+.card h3{font-size:22px}
+.flow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:18px 0}
+.flow span{background:var(--soft);padding:8px 12px;border-radius:8px;font-weight:600;font-size:14.5px}
+.flow i{font-style:normal;color:var(--acc);font-weight:700}
+.dark .flow span{background:#2a2220}
+.chunk{border:2px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px}
+.chunk .hp{font-weight:600;font-size:14px;color:var(--acc)}
+.chunk .tx{font-size:14px;color:var(--mut)}
+figure{margin:0}
+figcaption{font-size:14px;color:var(--mut);margin-top:8px}
+svg{max-width:100%;height:auto;display:block}
+/* single flight */
+.reqs{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:6px;margin:14px 0}
+.req{aspect-ratio:1;border-radius:8px;background:var(--soft);display:grid;place-items:center;font-size:12px;font-weight:600;transition:background .3s}
+.req.llm{background:var(--acc);color:#fff}
+.req.wait{background:#111;color:#fff}
+.dark .req{background:#2a2220}.dark .req.wait{background:#f3ece8;color:#111}
+.big{font-family:"Sofia Sans Condensed",sans-serif;font-weight:800;font-size:clamp(44px,7vw,72px);line-height:1;color:var(--acc)}
+.seg{display:flex;gap:8px;flex-wrap:wrap}
+.seg .btn[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+details{border-top:1px solid var(--line);padding:12px 0}
+details summary{cursor:pointer;font-weight:600;min-height:28px}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mut)}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<nav class="nav" aria-label="Sections">
+  <a href="#query">1 · A question's journey</a>
+  <a href="#ingest">2 · How documents get in</a>
+  <a href="#embeddings">3 · Embeddings</a>
+  <a href="#hybrid">4 · Why two searches</a>
+  <a href="#cache">5 · The cache</a>
+  <a href="#queue">6 · When things go wrong</a>
+  <a href="#eval">7 · Measuring quality</a>
+  <a href="#files">8 · File map</a>
+  <a href="#glossary">Glossary</a>
+</nav>
+
+<section class="band hero" id="query">
+  <div class="wrap">
+    <h1>Follow one question through DocsOps</h1>
+    <p class="lead">The basic idea of RAG: find relevant text, give it to an LLM, get an answer. Below is what actually happens, step by step, when an engineer asks <b>"Checkout is really slow, what should I check first?"</b> Click any step, or use Next.</p>
+
+    <div class="explorer">
+      <ol class="steps" id="steps"></ol>
+      <article class="panel" aria-live="polite">
+        <div class="file" id="p-file"></div>
+        <h3 id="p-title"></h3>
+        <div id="p-body"></div>
+        <div class="controls">
+          <button class="btn" id="prev" type="button">Previous</button>
+          <button class="btn pri" id="next" type="button">Next step</button>
+        </div>
+      </article>
+    </div>
+    <p class="small" style="margin-top:18px;opacity:.9">Search results in this walkthrough are real output from the project, captured with the offline test embedder. With the real embedding model the vector results get better, but the mechanics are identical.</p>
+  </div>
+</section>
+
+<section class="band" id="ingest">
+  <div class="wrap">
+    <h2>Before any question: how documents get in</h2>
+    <p class="lead">Search only works on text that has already been prepared. Preparing it is called <b>ingestion</b>, and it happens once per document, not once per question.</p>
+
+    <div class="flow" aria-label="Ingestion steps">
+      <span>Upload file</span><i>→</i><span>Parse to text</span><i>→</i><span>Save + version</span><i>→</i><span>Put job on queue</span><i>→</i><span>Worker picks it up</span><i>→</i><span>Split into chunks</span><i>→</i><span>Embed new chunks</span><i>→</i><span>Swap into database</span><i>→</i><span>Invalidate cache</span>
+    </div>
+
+    <div class="g2">
+      <div>
+        <h3>Why the API doesn't do the work itself</h3>
+        <p>Embedding a large PDF can take seconds. If the upload request did that work, the user would wait, and a burst of uploads would slow down everyone asking questions. So the API only saves the text and drops a small job, <code>{document_id, version}</code>, onto a <b>queue</b> (a Redis Stream). It answers <code>202 queued</code> right away.</p>
+        <p>Separate <b>worker</b> processes take jobs off the queue and do the slow work. Need more speed? Run more workers. This is the same producer/consumer pattern you know from distributed systems.</p>
+        <h3 style="margin-top:22px">Step one is a cheap duplicate check</h3>
+        <p>The whole document is hashed with SHA-256. If someone uploads the exact same file again, the hash matches and nothing happens (<code>status: unchanged</code>). If it changed, its <code>version</code> goes from 1 to 2. You'll see why that version number matters in section 6.</p>
+      </div>
+      <div>
+        <h3>Chunking: cutting a document into searchable pieces</h3>
+        <p>An LLM can't usefully read your whole wiki for every question, and a 3,000-word document is too broad to match a specific question. So each document is split into <b>chunks</b> of up to about 300 tokens. Here is the real result for the payments runbook:</p>
+        <div id="chunks"></div>
+        <p class="small mut">Each bar shows the chunk's token count against the 300-token limit.</p>
+      </div>
+    </div>
+
+    <div class="g3" style="margin-top:26px">
+      <div class="card">
+        <h3>Split on headings first</h3>
+        <p>The chunker reads markdown headings (<code>#</code>, <code>##</code>) and splits there, so a chunk stays about one topic. Only a section that's too long gets split further, by paragraph, then sentence. It never splits inside a code block.</p>
+      </div>
+      <div class="card">
+        <h3>Keep the heading path</h3>
+        <p>A chunk saying "Scale the deployment to 12 replicas" is useless alone. Which deployment? So each chunk stores its path, like <code>Runbook: payments-api &gt; Mitigation</code>, and that path is included when it's searched and embedded.</p>
+      </div>
+      <div class="card">
+        <h3>Overlap between chunks</h3>
+        <p>When a long section must be split, the last paragraph or so of one chunk is repeated at the start of the next (up to 50 tokens). An answer that straddles the boundary is still fully inside one chunk.</p>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:20px">
+      <h3>Incremental re-indexing: only re-embed what changed</h3>
+      <p>Every chunk also gets its own hash. When a document is edited, the worker compares the new chunk hashes with the stored ones. Chunks that didn't change keep their old embedding. Edit one line in the Mitigation section, and only that one chunk is re-embedded. The other four are reused. The integration test <code>test_reupload_identical_is_noop_and_edit_reuses_embeddings</code> checks exactly this.</p>
+      <p style="margin:0">Finally, in <b>one database transaction</b>, the old chunks are deleted and the new ones inserted. Someone searching at that moment sees either the complete old version or the complete new one, never half of each.</p>
+    </div>
+  </div>
+</section>
+
+<section class="band dark" id="embeddings">
+  <div class="wrap g2" style="align-items:center">
+    <div>
+      <h2>Embeddings, without the math</h2>
+      <p class="lead">An embedding model turns a piece of text into a list of numbers, a <b>vector</b>. DocsOps uses <code>bge-small-en-v1.5</code>, which produces 384 numbers per text.</p>
+      <p>The model is trained so that texts with similar <i>meaning</i> get similar numbers, even with no words in common. "Checkout is slow" and "payments-api p99 latency is high" land close together. "Rotate the TLS certificate" lands far away.</p>
+      <p>Think of each vector as a point in space. The picture shows two of the 384 dimensions. Searching becomes geometry: <b>find the stored points nearest to the question's point.</b></p>
+      <p>"Nearest" is measured with <b>cosine similarity</b>: 1.0 means pointing the same way (same meaning), 0 means unrelated. The database computes this with the <code>&lt;=&gt;</code> operator from pgvector.</p>
+      <p class="mut small">Comparing against every chunk would be slow with millions of chunks, so Postgres builds an <b>HNSW index</b>: a layered graph that jumps quickly toward the right neighbourhood. It's "approximate" (it might occasionally miss the very best match) but very fast.</p>
+    </div>
+    <figure>
+      <svg viewBox="0 0 520 400" role="img" aria-label="Text with similar meaning lands close together in embedding space; the question lands near the latency runbook chunks.">
+        <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#ff6a40"/></marker></defs>
+        <rect x="0" y="0" width="520" height="400" rx="14" fill="#1d1715"/>
+        <g fill="none" stroke="#3a2c26"><line x1="40" y1="360" x2="500" y2="360"/><line x1="40" y1="360" x2="40" y2="20"/></g>
+        <circle cx="150" cy="120" r="78" fill="#ff6a40" fill-opacity=".13"/>
+        <circle cx="395" cy="285" r="64" fill="#f3ece8" fill-opacity=".07"/>
+        <circle cx="380" cy="95" r="56" fill="#f3ece8" fill-opacity=".07"/>
+        <g font-family="Instrument Sans,sans-serif" font-size="12.5" fill="#f3ece8">
+          <circle cx="120" cy="95" r="6" fill="#f3ece8"/><text x="132" y="99">pool saturated (Diagnosis)</text>
+          <circle cx="165" cy="150" r="6" fill="#f3ece8"/><text x="177" y="154">p99 latency alert (Symptoms)</text>
+          <circle cx="105" cy="165" r="6" fill="#f3ece8"/><text x="50" y="190">scale replicas</text>
+          <circle cx="370" cy="80" r="6" fill="#f3ece8"/><text x="330" y="64">consumer lag</text>
+          <circle cx="395" cy="115" r="6" fill="#f3ece8"/><text x="350" y="138">rebalance storm</text>
+          <circle cx="380" cy="270" r="6" fill="#f3ece8"/><text x="330" y="254">renew TLS cert</text>
+          <circle cx="410" cy="300" r="6" fill="#f3ece8"/><text x="360" y="325">DNS token expired</text>
+          <circle cx="250" cy="70" r="9" fill="#ff6a40"/><text x="216" y="44" fill="#ff6a40" font-weight="600">your question</text>
+          <line x1="242" y1="76" x2="132" y2="93" stroke="#ff6a40" stroke-width="2" marker-end="url(#ar)"/>
+          <line x1="244" y1="80" x2="173" y2="143" stroke="#ff6a40" stroke-width="2" marker-end="url(#ar)"/>
+          <text x="150" y="226" fill="#ff6a40">nearest = most similar</text>
+          <text x="48" y="380" fill="#b5a9a3">dimension 1 of 384</text>
+        </g>
+      </svg>
+      <figcaption>Illustration only: real vectors have 384 dimensions, and similar meanings form neighbourhoods.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="band" id="hybrid">
+  <div class="wrap">
+    <h2>Why DocsOps runs two searches, not one</h2>
+    <p class="lead">Most RAG tutorials only use vector search. For engineering docs that's a real weakness, and fixing it is one of the strongest talking points in this project.</p>
+    <div class="g2">
+      <div class="card">
+        <h3>Vector search (meaning)</h3>
+        <p><b>Good at:</b> paraphrases. "Checkout is slow" finds "p99 latency exceeds 800 ms".</p>
+        <p style="margin:0"><b>Bad at:</b> exact identifiers. To an embedding model, <code>DB_POOL_MAX</code>, <code>ERR_UPSTREAM_TIMEOUT</code> and <code>INC-2291</code> are all just "something technical", so it blurs them together.</p>
+      </div>
+      <div class="card">
+        <h3>Keyword search (exact words)</h3>
+        <p><b>Good at:</b> exact terms. Search <code>CommitFailedException</code> and you get the chunk containing that word. DocsOps uses Postgres full-text search, which ranks results similarly to the classic <b>BM25</b> algorithm.</p>
+        <p style="margin:0"><b>Bad at:</b> different wording. "Slow" won't match "latency".</p>
+      </div>
+    </div>
+    <p style="margin-top:20px">Both run <b>at the same time</b> (with <code>asyncio.gather</code>, on two database connections), so hybrid costs about the same time as the slower of the two. Then their two ranked lists are merged with <b>Reciprocal Rank Fusion</b>. Step 7 of the walkthrough above shows the math. The idea in one line: <b>a chunk that both searches rank highly is probably the right one.</b></p>
+    <h3 style="margin-top:22px">Then, optionally: a reranker</h3>
+    <p>An embedding model reads the question and each chunk <i>separately</i>, which makes it fast but approximate. A <b>cross-encoder</b> reads the question and a chunk <i>together</i>, like a human comparing them, so it's much more accurate but too slow to run over thousands of chunks. So DocsOps uses it as a second stage: fetch about 30 candidates cheaply, let the cross-encoder re-sort them, keep the top 6. Turn it on with <code>DOCSOPS_RERANKER=cross-encoder</code>.</p>
+  </div>
+</section>
+
+<section class="band dark" id="cache">
+  <div class="wrap">
+    <h2>The cache: don't pay for the same answer twice</h2>
+    <p class="lead">An LLM call takes seconds and costs money. During an incident, ten engineers often ask the same thing within a minute. The cache sits <b>before</b> retrieval and the LLM.</p>
+    <div class="g3">
+      <div>
+        <h3>Level 1: exact</h3>
+        <p class="mut">The question is lowercased, extra spaces and trailing "?" removed, then hashed. "How do I restart payments?" and "how do i restart payments" hit the same entry. Lookup is one Redis read.</p>
+      </div>
+      <div>
+        <h3>Level 2: similar meaning</h3>
+        <p class="mut">The question's embedding (already computed) is compared with recent cached questions. Cosine similarity of 0.92 or more counts as the same question, so "payments restart procedure" can reuse the answer. Entries are capped at 500 per tenant, so this scan stays under a millisecond.</p>
+      </div>
+      <div>
+        <h3>Invalidation in O(1)</h3>
+        <p class="mut">Cached answers go stale when a document changes. Every key includes a <b>generation number</b>: <code>cache:demo:<b>7</b>:...</code>. After any re-index, the worker runs <code>INCR</code>, so lookups now use generation 8 and can't see the old answers at all. Old keys expire on their own. No scanning, no deleting.</p>
+      </div>
+    </div>
+
+    <div class="g2" style="margin-top:30px;align-items:center">
+      <div>
+        <h3>Single-flight: one request does the work</h3>
+        <p class="mut">Picture the cache empty and 10 identical questions arriving at the same instant. A naive cache: all 10 miss, all 10 call the LLM. That's a <b>cache stampede</b> (one of the sample postmortems, INC-2291, describes exactly this outage).</p>
+        <p class="mut">DocsOps: the first request takes a short lock in Redis (<code>SET key token NX PX 30000</code>, meaning "set only if it doesn't exist, auto-expire in 30 s") and becomes the <b>leader</b>. The other nine see the lock is taken and wait for the leader's answer to appear in the cache. It's a PENDING→VALID cache-fill state machine, applied across many server processes instead of threads.</p>
+        <p class="mut small">The lock expires automatically, so a leader that crashes can't block everyone forever. It's released with a small Lua script that deletes it only if the token still matches, so a slow leader can't delete a lock that now belongs to someone else.</p>
+      </div>
+      <div>
+        <div class="seg" role="group" aria-label="Cache behaviour">
+          <button class="btn" id="sf-off" type="button" aria-pressed="true">Naive cache</button>
+          <button class="btn" id="sf-on" type="button" aria-pressed="false">With single-flight</button>
+        </div>
+        <div class="reqs" id="reqs" aria-hidden="true"></div>
+        <div style="display:flex;gap:20px;align-items:baseline;flex-wrap:wrap">
+          <div><div class="big" id="sf-count">10</div><div class="mut small">LLM calls</div></div>
+          <p class="mut" id="sf-note" style="margin:0;flex:1 1 220px">All 10 requests miss the empty cache, and each one calls the LLM.</p>
+        </div>
+        <p class="mut small" style="margin-top:10px">The test <code>test_single_flight_coalesces_concurrent_misses</code> runs exactly this with 10 concurrent requests and checks that only 1 does the work.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="queue">
+  <div class="wrap">
+    <h2>When things go wrong in ingestion</h2>
+    <p class="lead">Distributed systems are defined by how they fail. Here are the three failure cases the ingestion pipeline handles, and exactly how.</p>
+    <div class="g3">
+      <div class="card">
+        <h3>A worker crashes mid-job</h3>
+        <p>When a worker takes a job with <code>XREADGROUP</code>, Redis records it as <b>pending</b> for that worker. The job is only removed when the worker confirms with <code>XACK</code>, after finishing.</p>
+        <p style="margin:0">If the worker dies first, the job stays pending. Every loop, each worker runs <code>XAUTOCLAIM</code>: "give me jobs that have been pending for over 60 s". A healthy worker takes it over. This is called <b>at-least-once delivery</b>.</p>
+      </div>
+      <div class="card">
+        <h3>A job keeps failing</h3>
+        <p>Maybe the PDF is corrupt. Retrying forever would waste a worker. Each job has an attempt counter in Redis.</p>
+        <p style="margin:0">After 3 failures the job moves to a separate <b>dead-letter queue</b> (<code>docsops:ingest:dlq</code>) and the document is marked <code>failed</code> with the error message. An engineer can inspect it later. The queue keeps moving.</p>
+      </div>
+      <div class="card">
+        <h3>Two uploads race</h3>
+        <p>Version 1 is uploaded, then quickly version 2. Two jobs exist. What if the v1 job finishes <i>after</i> v2 and overwrites it with old content?</p>
+        <p style="margin:0">Every job carries its version. Before writing, the worker locks the document row (<code>SELECT … FOR UPDATE</code>) and checks the current version. The v1 job sees "current is 2, mine is 1", returns <code>stale</code> and writes nothing. The newest upload always wins.</p>
+      </div>
+    </div>
+    <div class="why" style="margin-top:22px;max-width:80ch">
+      <p style="margin:0"><b>The key idea:</b> at-least-once delivery means a job can run twice. That's only safe if running it twice gives the same result as once. That property is called <b>idempotency</b>, and the content hashes plus version checks are what make indexing idempotent here. It is the single most important property of the pipeline.</p>
+    </div>
+  </div>
+</section>
+
+<section class="band dark" id="eval">
+  <div class="wrap g2">
+    <div>
+      <h2>Measuring quality: the eval</h2>
+      <p class="lead">You can't improve what you can't measure. The eval runs 28 labeled questions through retrieval and scores the results.</p>
+      <p>Each question records where the right answer lives: a document plus a phrase that must appear in the chunk. A result counts as correct only if both match. Metrics: <b>hit@3</b> (right chunk in top 3?), <b>MRR</b> (how high on average), <b>nDCG</b> (overall ranking quality). With <code>--generate --judge</code>, Claude also grades whether the final answers are backed by the documents.</p>
+      <p>It runs in CI on every push. If a change makes retrieval worse, the build fails, like a broken unit test.</p>
+    </div>
+    <div>
+      <h3>An honest lesson from this project's own data</h3>
+      <p class="mut">For <i>"Why do consumers log CommitFailedException?"</i>, keyword search found the right chunk at <b>rank 1</b>. But the offline test embedder (which doesn't understand meaning) ranked that chunk 19th, and hybrid fusion pulled it down to 3rd, below two wrong chunks:</p>
+      <div class="scroll"><table class="stack">
+        <thead><tr><th>Search</th><th>Right chunk's rank</th></tr></thead>
+        <tbody>
+          <tr><td>Keyword only</td><td><span class="tag good">1st</span></td></tr>
+          <tr><td>Vector (test embedder)</td><td><span class="tag bad">19th</span></td></tr>
+          <tr><td>Hybrid</td><td><span class="tag">3rd</span></td></tr>
+        </tbody>
+      </table></div>
+      <p class="mut" style="margin-top:12px">Lesson: fusion is only as good as its inputs, and a weak retriever can drag a strong one down. This is exactly why you measure instead of assuming "hybrid is always better", and why benchmark numbers only count when <code>make eval</code> runs with the real embedding model.</p>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="files">
+  <div class="wrap">
+    <h2>File map, in the order to read it</h2>
+    <p class="lead">Read the files in this order. Each one adds one idea on top of the previous ones. Run its test file next to it to see it working.</p>
+    <div class="scroll"><table class="stack" id="filetable">
+      <thead><tr><th>Order</th><th>File</th><th>What it does</th><th>Test to run</th></tr></thead>
+      <tbody></tbody>
+    </table></div>
+    <h3 style="margin-top:28px">How to watch it run yourself</h3>
+    <pre>pytest -q tests/test_chunker.py -v      # see chunking rules pass one by one
+python -m eval.run_eval                 # compare vector vs keyword vs hybrid</pre>
+    <p class="small mut">Then start the app (<code>make run</code>, <code>make worker</code>, <code>make seed</code>), open the web UI, ask a question in each retrieval mode, and compare the <code>ranks</code> field of each source.</p>
+  </div>
+</section>
+
+<section class="band" id="glossary" style="background:var(--soft)">
+  <div class="wrap">
+    <h2>Glossary</h2>
+    <div id="gloss"></div>
+  </div>
+</section>
+
+<script>
+{
+const steps = [
+  {t:"The question arrives", f:"app/main.py", b:`
+    <p>The browser sends an HTTP request to the FastAPI server:</p>
+    <pre>POST /v1/tenants/demo/query
+{"question": "Checkout is really slow, what should I check first?",
+ "stream": true}</pre>
+    <p><b>demo</b> is the <b>tenant</b>: one team or customer. Every document, search, cache entry and rate limit is scoped to a tenant, so team A can never see team B's docs. This is called <b>multi-tenancy</b>.</p>
+    <p>FastAPI validates the body (the question must be 2 to 2,000 characters, the tenant name must be letters, digits, <code>-</code> or <code>_</code>) before any of our code runs.</p>`,
+   w:"Validating at the edge means bad input never reaches the database or the LLM."},
+  {t:"Rate limit check", f:"app/ratelimit.py", b:`
+    <p>Each tenant may make 120 queries per minute. Redis keeps a <b>sorted set</b> of request timestamps per tenant. For each request, a small Lua script runs inside Redis:</p>
+    <pre>remove timestamps older than 60 s
+if count >= 120: reject (HTTP 429)
+else: add this request's timestamp</pre>
+    <p>The script runs <b>atomically</b> (Redis executes it as one uninterrupted step), so two API servers can't both read "119" and both let a request in.</p>`,
+   w:"State lives in Redis, not in server memory, so the limit holds even with 10 API servers. In-memory limits multiply with the server count, a bug described in the sample rate-limiter design doc."},
+  {t:"Turn the question into numbers", f:"app/retrieval/embeddings.py", b:`
+    <p>The embedding model converts the question into a <b>vector</b> of 384 numbers that represents its meaning:</p>
+    <pre>"Checkout is really slow, what should I check first?"
+   → [0.021, -0.113, 0.067, ... 384 numbers]</pre>
+    <p>The model runs locally on the CPU (an ONNX model through the <code>fastembed</code> library), so there is no API cost and it takes a few milliseconds. The vector is computed once and reused for both the cache lookup and the search.</p>
+    <p>Section 3 below explains embeddings properly.</p>`,
+   w:"The embedder sits behind a small interface, so switching models is a config change. Startup fails loudly if the new model's vector size doesn't match what's in the database."},
+  {t:"Check the cache", f:"app/cache/semantic_cache.py", b:`
+    <p>Has anyone asked this, or something very close, since the docs last changed?</p>
+    <p><b>Level 1 (exact):</b> normalize the text, hash it, look it up. One Redis read.</p>
+    <p><b>Level 2 (similar):</b> compare the question's vector with recent cached questions. A similarity of 0.92 or more counts as a hit.</p>
+    <p>On a hit, the stored answer comes back in about 1–2 ms instead of several seconds, and the remaining steps are skipped. Our question is new, so it's a <b>miss</b>.</p>`,
+   w:"Only grounded answers (ones with citations) are cached, so a bad answer is never repeated to everyone who asks something similar."},
+  {t:"Take the single-flight lock", f:"app/cache/semantic_cache.py", b:`
+    <p>Before doing the expensive work, the request tries to become the <b>leader</b> for this question:</p>
+    <pre>SET lock:&lt;question-hash&gt; &lt;random-token&gt; NX PX 30000</pre>
+    <p>If it gets the lock, it continues. If another request already holds it, this one waits and polls the cache until the leader's answer appears. 10 identical questions → 1 LLM call.</p>
+    <p>Section 5 has a demo.</p>`,
+   w:"The classic in-process fix for concurrent cache misses (a PENDING entry other threads wait on) applied across processes, with Redis as the shared state."},
+  {t:"Run two searches at once", f:"app/retrieval/search.py", b:`
+    <p>Both searches run in parallel against Postgres, each returning its top 30 chunks. Here are the real top 5:</p>
+    <h4 style="margin:12px 0 4px">Vector search (by meaning)</h4>
+    <div class="rows" id="r-vec"></div>
+    <h4 style="margin:12px 0 4px">Keyword search (by exact words)</h4>
+    <div class="rows" id="r-kw"></div>
+    <p class="small mut">The keyword search turns the question into <code>check | checkout | first | slow | …</code> ("match any of these words"). Common words like "is" and "what" are dropped by Postgres.</p>`,
+   w:"Notice the two lists disagree. The test embedder put the on-call guide first (wrong). Keyword search put the payments Diagnosis chunk first (right). Neither is perfect on its own.", after:()=>{fill("r-vec",vec);fill("r-kw",kw)}},
+  {t:"Merge with Reciprocal Rank Fusion", f:"app/retrieval/search.py", b:`
+    <p>The two searches give scores on completely different scales (cosine 0.08 versus keyword 0.67), so you can't simply add them. RRF ignores the scores and uses only the <b>rank</b>:</p>
+    <pre>score = 1/(60 + vector rank) + 1/(60 + keyword rank)</pre>
+    <p>Real result:</p>
+    <div class="scroll"><table class="stack">
+      <thead><tr><th>Chunk</th><th>Vector</th><th>Keyword</th><th>RRF score</th></tr></thead>
+      <tbody>
+        <tr><td><b>Payments › Diagnosis</b></td><td>2</td><td>1</td><td><b>1/62 + 1/61 = 0.0325</b></td></tr>
+        <tr><td>Payments › Symptoms</td><td>4</td><td>4</td><td>1/64 + 1/64 = 0.0312</td></tr>
+        <tr><td>Payments › Mitigation</td><td>11</td><td>5</td><td>1/71 + 1/65 = 0.0295</td></tr>
+        <tr><td>On-call › First shift</td><td>17</td><td>3</td><td>1/77 + 1/63 = 0.0289</td></tr>
+      </tbody></table></div>
+    <p style="margin-top:10px">The Diagnosis chunk ("Check the connection pool first") wins because <b>both</b> searches liked it. The wrong chunk that vector search had at #1 drops out of the top 5.</p>`,
+   w:"The constant 60 dampens the gap between ranks, so one retriever's #1 can't overpower everything. It's the standard value from the original RRF paper and needs no tuning."},
+  {t:"Rerank (optional)", f:"app/retrieval/reranker.py", b:`
+    <p>If enabled, a <b>cross-encoder</b> model reads the question and each of the 30 candidates <i>together</i> and gives a precise relevance score. The list is re-sorted, and the top 6 are kept.</p>
+    <p>It's off by default because it adds roughly 50–200 ms on CPU. Turn it on with <code>DOCSOPS_RERANKER=cross-encoder</code> and measure the difference with the eval (<code>make eval</code> includes the comparison).</p>`,
+   w:"Cheap and broad first, then expensive and precise on a small set. This two-stage pattern shows up everywhere in search and recommendation systems."},
+  {t:"Build the prompt; Claude streams the answer", f:"app/generation/prompts.py · llm.py", b:`
+    <p>The top 6 chunks are numbered and placed in the prompt:</p>
+    <pre>&lt;documents&gt;
+&lt;document index="1" title="Runbook: payments-api High Latency"
+          section="Diagnosis"&gt;
+Check the connection pool first. Most latency incidents...
+&lt;/document&gt;
+&lt;document index="2" ...&gt;
+&lt;/documents&gt;
+
+Question: Checkout is really slow, what should I check first?</pre>
+    <p>The system prompt tells Claude: use <b>only</b> these documents, cite each claim like <code>[1]</code>, and say so plainly if the answer isn't there.</p>
+    <p>The answer is <b>streamed</b>: words are sent to the browser as Claude generates them (Server-Sent Events), so the user sees text within a second instead of waiting for the full answer.</p>`,
+   w:"The LLM is behind an interface too. An offline \"extractive\" provider runs the whole system with no API key, which is how the tests and CI work without spending money."},
+  {t:"Citations, grounding, cache", f:"app/rag.py", b:`
+    <p>When the stream ends, the code finds every <code>[n]</code> in the answer and maps it back to the real document, section and snippet, so the UI can show clickable sources.</p>
+    <p>If the answer cites nothing, it's flagged <code>grounded: false</code>, a sign the model may be guessing. Only grounded answers are saved to the cache. Then the single-flight lock is released, and any waiting duplicate requests get this answer.</p>
+    <p>The response also includes <code>timings_ms</code> for every stage, and each stage's latency is exported to Prometheus at <code>/metrics</code>:</p>
+    <pre>{"embed_query": 4.1, "cache_lookup": 0.9, "retrieve": 3.2,
+ "ttft": 610, "generate": 2840, "total": 2852}</pre>`,
+   w:"In almost every RAG system the LLM dominates latency. Measuring every stage is how you prove where time goes, and it's why the cache matters so much."}
+];
+const vec=[["On-call guide › After the incident",0.1006,0],["Payments › Diagnosis",0.0815,1],["Config postmortem › Action items",0.0772,0],["Payments › Symptoms",0.0754,1],["Rate limiter › Goals",0.0553,0]];
+const kw=[["Payments › Diagnosis",0.6667,1],["Kafka runbook › Diagnosis",0.6154,0],["On-call guide › First shift",0.5,0],["Payments › Symptoms",0.2857,1],["Payments › Mitigation",0.2857,1]];
+function fill(id,rows){const el=document.getElementById(id);if(!el)return;const mx=rows[0][1];el.innerHTML=rows.map(([n,s,ok],i)=>`<div class="row"><div class="bar ${s/mx>.55?'on':''}"><span style="width:${(s/mx*100).toFixed(0)}%"></span><em>${i+1}. ${n}</em></div><span class="tag ${ok?'good':'bad'}">${ok?'relevant':'off-topic'}</span></div>`).join('')}
+
+const list=document.getElementById('steps'),pt=document.getElementById('p-title'),pf=document.getElementById('p-file'),pb=document.getElementById('p-body'),prev=document.getElementById('prev'),next=document.getElementById('next');
+list.innerHTML=steps.map((s,i)=>`<li><button type="button" data-i="${i}"><span class="dot">${i+1}</span>${s.t}</button></li>`).join('');
+const btns=[...list.querySelectorAll('button')];
+let cur=0;
+function show(i){cur=i;const s=steps[i];pt.textContent=s.t;pf.textContent=s.f;pb.innerHTML=s.b+`<div class="why"><p style="margin:0"><b>Why it's built this way:</b> ${s.w}</p></div>`;if(s.after)s.after();btns.forEach((b,j)=>{b.setAttribute('aria-current',j===i);b.classList.toggle('done',j<i)});prev.disabled=i===0;next.textContent=i===steps.length-1?'Start over':'Next step'}
+list.addEventListener('click',e=>{const b=e.target.closest('button');if(b)show(+b.dataset.i)});
+prev.addEventListener('click',()=>show(Math.max(0,cur-1)));
+next.addEventListener('click',()=>show(cur===steps.length-1?0:cur+1));
+show(0);
+
+const chunks=[["Runbook: payments-api High Latency",21,"Owner: Payments Platform team. Pager: payments-oncall…"],["… › Symptoms",44,"Alert PaymentsApiP99LatencyHigh fires when p99 latency exceeds 800 ms…"],["… › Diagnosis",113,"Check the connection pool first. Most latency incidents in the last year…"],["… › Mitigation",136,"1. If the pool is saturated, scale the deployment…"],["… › Escalation",29,"Escalate to the database on-call (dba-oncall) if primary CPU stays above 85%…"]];
+document.getElementById('chunks').innerHTML=chunks.map(([h,t,x],i)=>`<div class="chunk"><div class="hp">Chunk ${i} · ${h}</div><div class="tx">${x}</div><div class="bar" style="height:8px;margin-top:8px"><span style="width:${t/300*100}%"></span></div><div class="small mut">${t} of 300 tokens</div></div>`).join('');
+
+const reqs=document.getElementById('reqs'),cnt=document.getElementById('sf-count'),note=document.getElementById('sf-note'),on=document.getElementById('sf-on'),off=document.getElementById('sf-off');
+function sf(single){on.setAttribute('aria-pressed',single);off.setAttribute('aria-pressed',!single);reqs.innerHTML=Array.from({length:10},(_,i)=>`<div class="req ${!single||i===0?'llm':'wait'}">${!single||i===0?'LLM':'wait'}</div>`).join('');cnt.textContent=single?'1':'10';note.textContent=single?'Request 1 takes the lock and calls the LLM. Requests 2–10 wait a moment, then read its answer from the cache.':'All 10 requests miss the empty cache, and each one calls the LLM.'}
+on.addEventListener('click',()=>sf(true));off.addEventListener('click',()=>sf(false));sf(false);
+
+const files=[
+ ["1","app/ingestion/chunker.py","Splits documents into heading-aware chunks with overlap","tests/test_chunker.py"],
+ ["2","app/retrieval/embeddings.py","Text → vectors (local model, or the offline test embedder)","tests/test_retrieval_unit.py"],
+ ["3","app/schema.sql · app/db.py","Tables, the HNSW vector index and the full-text index","(used by all integration tests)"],
+ ["4","app/retrieval/search.py","Vector search, keyword search, RRF fusion","tests/test_retrieval_unit.py"],
+ ["5","app/retrieval/reranker.py","Optional cross-encoder second stage","python -m eval.run_eval --rerank"],
+ ["6","eval/run_eval.py","Scores retrieval quality on 28 labeled questions","python -m eval.run_eval"],
+ ["7","app/generation/prompts.py · llm.py","Grounded prompt; Claude and the offline provider","tests/test_integration.py"],
+ ["8","app/cache/semantic_cache.py","L1/L2 cache, generation invalidation, single-flight","tests/test_cache.py"],
+ ["9","app/ratelimit.py","Per-tenant sliding-window limiter in Redis","tests/test_cache.py"],
+ ["10","app/ingestion/pipeline.py","Upsert, versioning, incremental indexing, atomic swap","tests/test_integration.py"],
+ ["11","app/ingestion/worker.py","Redis Streams consumer: retries, crash recovery, DLQ","tests/test_integration.py (worker tests)"],
+ ["12","app/rag.py","Ties it all together for one query","tests/test_integration.py"],
+ ["13","app/main.py","HTTP API: upload, query, streaming, health, metrics","tests/test_integration.py"]];
+document.querySelector('#filetable tbody').innerHTML=files.map(r=>`<tr>${r.map((c,i)=>`<td>${i===1||i===3?`<code>${c}</code>`:c}</td>`).join('')}</tr>`).join('');
+
+const gloss=[
+ ["Chunk","A small piece of a document (here up to about 300 tokens). The unit that gets searched and given to the LLM."],
+ ["Token","Roughly a word or piece of a word. Models measure text in tokens."],
+ ["Embedding / vector","A list of numbers representing a text's meaning. Similar meanings give similar numbers."],
+ ["Cosine similarity","How closely two vectors point the same way: 1 means the same meaning, 0 means unrelated."],
+ ["pgvector","A Postgres extension that stores vectors and finds nearest neighbours."],
+ ["HNSW","A graph index that finds approximate nearest vectors very quickly."],
+ ["BM25 / full-text search","Classic keyword ranking: rare words that appear often in a chunk score highly."],
+ ["Hybrid search","Running vector and keyword search together and merging the results."],
+ ["RRF","Reciprocal Rank Fusion: merges ranked lists using 1/(60 + rank), ignoring raw scores."],
+ ["Cross-encoder / reranker","A model that reads the question and a chunk together for a precise relevance score."],
+ ["Grounded","An answer that cites the provided documents rather than the model's general knowledge."],
+ ["Hallucination","A confident answer the sources don't support."],
+ ["Tenant","One customer or team whose data is kept separate from everyone else's."],
+ ["Redis Stream","A durable, append-only log in Redis, used here as the job queue."],
+ ["Consumer group","Several workers sharing one stream; each job goes to exactly one of them."],
+ ["XACK / XAUTOCLAIM","Confirm a job is done / take over jobs a crashed worker left unfinished."],
+ ["Dead-letter queue (DLQ)","Where jobs go after failing too many times, so they stop blocking the queue."],
+ ["At-least-once delivery","A job is guaranteed to run, but might run more than once."],
+ ["Idempotent","Running it twice has the same effect as running it once."],
+ ["Single-flight","Only one request does the expensive work for a key; duplicates wait for its result."],
+ ["Cache stampede","Many requests missing the cache at once and overwhelming the backend."],
+ ["SSE (Server-Sent Events)","A simple way for a server to push a stream of text to the browser."],
+ ["Eval","An automated test of answer quality using labeled questions, producing scores you can compare."],
+ ["hit@k / MRR / nDCG","Retrieval scores: right result in the top k? / how high on average? / overall ranking quality."]];
+document.getElementById('gloss').innerHTML='<div class="g2">'+[gloss.slice(0,12),gloss.slice(12)].map(col=>'<div>'+col.map(([k,v])=>`<details><summary>${k}</summary><p class="mut" style="margin:6px 0 0">${v}</p></details>`).join('')+'</div>').join('')+'</div>';
+}
+</script>
+</body>
+</html>

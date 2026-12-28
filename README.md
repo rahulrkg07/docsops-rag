@@ -3,6 +3,8 @@
 **A production-grade, multi-tenant RAG engine for engineering knowledge: runbooks, postmortems and design docs.**
 Ask *"checkout is slow, what do I check first?"* and get a grounded, cited answer pulled from your team's own docs, streamed in real time.
 
+**Live demo:** _add your Render URL here after deploying (see [docs/DEPLOY.md](docs/DEPLOY.md))_ · **How it works:** [docs/how-it-works.html](docs/how-it-works.html) (interactive walkthrough; open it locally in a browser)
+
 Most RAG demos are a single script: embed a PDF, query a vector store, call an LLM. This project focuses on the parts that matter once real users and real data show up:
 
 | Concern | What DocsOps does |
@@ -121,6 +123,14 @@ Other endpoints: `GET/DELETE /v1/tenants/{t}/documents/{id}`, `GET /v1/tenants/{
 
 ---
 
+### Deploying a public demo
+
+`render.yaml` deploys the app plus Redis on Render's free tier, with Postgres on Neon. A public deployment is locked down:
+uploads need an admin token, Claude calls are capped per day and rate-limited per visitor, and cached answers stay free.
+Step-by-step guide: **[docs/DEPLOY.md](docs/DEPLOY.md)**.
+
+---
+
 ## Evaluation
 
 ```bash
@@ -146,7 +156,7 @@ Results are written to `eval/results/*.json`. CI runs the retrieval eval on ever
 
 > The hash embedder has no semantic understanding, so "vector" here is just a weaker keyword matcher.
 > Run `make eval` with `DOCSOPS_EMBEDDER=local` (bge-small) and `--rerank` to get the real comparison.
-> That's the table to put in this README and talk about in interviews.
+> Replace this table with that run's output.
 
 ---
 

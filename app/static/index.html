@@ -31,12 +31,18 @@
   details summary { cursor:pointer; color: var(--muted); }
   textarea { width:100%; min-height:120px; margin-top:8px; }
   .err { color: var(--warn); }
+  .chips { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
+  .chip { background: transparent; color: var(--accent); border:1px solid var(--line); font-weight:500; font-size:14px; padding:8px 12px; }
+  .chip:hover { border-color: var(--accent); }
+  .notice { font-size:13px; color: var(--muted); border:1px solid var(--line); border-radius:8px; padding:8px 12px; margin-bottom:16px; }
+  .notice[hidden] { display:none; }
 </style>
 </head>
 <body>
 <main>
   <h1>DocsOps RAG</h1>
   <p class="sub">Ask questions about your runbooks, postmortems and design docs. Answers are grounded in your documents and cited.</p>
+  <p class="notice" id="notice" hidden></p>
 
   <form id="ask" class="row">
     <input id="tenant" type="text" value="demo" style="flex:0 0 120px" aria-label="Tenant" title="Tenant">
@@ -46,6 +52,7 @@
     </select>
     <button id="go">Ask</button>
   </form>
+  <div class="chips" id="chips" aria-label="Example questions"></div>
 
   <div class="panel">
     <div id="answer" aria-live="polite"></div>
@@ -60,6 +67,7 @@
   <div class="panel">
     <details>
       <summary>Add a document</summary>
+      <input id="admin" type="password" placeholder="Admin token (required on public deployments)" style="width:100%;margin-top:8px" autocomplete="off">
       <input id="uri" type="text" placeholder="source URI, e.g. runbooks/redis.md" style="width:100%;margin-top:8px">
       <textarea id="content" placeholder="# Title&#10;&#10;## Section&#10;Markdown content..."></textarea>
       <div class="row" style="margin-top:8px"><button id="add" type="button">Index document</button><span id="addres" class="meta"></span></div>
@@ -144,10 +152,35 @@ $("ask").onsubmit = async (e) => {
   } finally { $("go").disabled = false; }
 };
 
+const EXAMPLES = [
+  "Checkout is really slow, what should I check first?",
+  "Why do consumers log CommitFailedException?",
+  "How do I force the TLS certificate to renew?",
+  "What caused the catalog outage in INC-2291?",
+  "Why didn't any alert fire when search ranking broke?",
+  "Who can be incident commander for a SEV-1?",
+];
+$("chips").replaceChildren(...EXAMPLES.map(q => {
+  const b = document.createElement("button");
+  b.type = "button"; b.className = "chip"; b.textContent = q;
+  b.onclick = () => { $("q").value = q; $("ask").requestSubmit(); };
+  return b;
+}));
+
+fetch("/v1/info").then(r => r.ok ? r.json() : null).then(info => {
+  if (!info) return;
+  $("tenant").value = info.default_tenant;
+  const parts = ["Demo: answers come from 8 fictional sample runbooks, postmortems and design docs."];
+  if (info.model) parts.push(`Model: ${info.model}.`);
+  if (info.daily_query_limit) parts.push(`New questions today: ${info.queries_used_today} of ${info.daily_query_limit} (repeated questions are served from the cache).`);
+  $("notice").textContent = parts.join(" ");
+  $("notice").hidden = false;
+}).catch(() => {});
+
 $("add").onclick = async () => {
   $("addres").textContent = "indexing…";
   const r = await fetch(`/v1/tenants/${encodeURIComponent($("tenant").value)}/documents/text`, {
-    method: "POST", headers: {"Content-Type": "application/json"},
+    method: "POST", headers: {"Content-Type": "application/json", "X-Admin-Token": $("admin").value},
     body: JSON.stringify({source_uri: $("uri").value || "untitled.md", content: $("content").value}),
   });
   $("addres").textContent = JSON.stringify(await r.json());
