@@ -106,3 +106,32 @@ async def test_seed_is_idempotent(app_client, tenant, tmp_path):
         ("one.md", 1, "ready"),
         ("two.md", 1, "ready"),
     ]
+
+
+@needs_services
+async def test_llm_failure_returns_clean_error_not_500(app_client, tenant):
+    from app.main import app
+
+    class BrokenLLM:
+        name = "broken"
+
+        async def stream_answer(self, question, chunks):
+            raise TypeError("Could not resolve authentication method")
+            yield  # pragma: no cover - makes this an async generator
+
+    await app_client.post(
+        f"/v1/tenants/{tenant}/documents/text",
+        json={"source_uri": "p.md", "content": "# Pool\n\nNever raise DB_POOL_MAX above 40."},
+    )
+    rag = app.state.rag
+    old = rag.llm
+    rag.llm = BrokenLLM()
+    try:
+        r = await app_client.post(f"/v1/tenants/{tenant}/query", json={"question": "DB_POOL_MAX?"})
+        assert r.status_code == 422
+        body = r.json()
+        assert body["type"] == "error" and "temporarily unavailable" in body["message"]
+        assert "authentication" not in body["message"]  # no provider internals leak out
+        assert body["sources"]  # retrieval still worked and is shown
+    finally:
+        rag.llm = old

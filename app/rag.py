@@ -10,12 +10,15 @@ from app.cache.semantic_cache import SemanticCache
 from app.config import Settings
 from app.generation.llm import LLM, LLMRefusal
 from app.generation.prompts import SYSTEM_PROMPT
-from app.observability import Timings, log
+from app.observability import LLM_ERRORS, Timings, log
 from app.ratelimit import DailyBudget
 from app.retrieval.embeddings import Embedder
 from app.retrieval.search import RetrievedChunk, Retriever
 
 _CITE = re.compile(r"\[(\d{1,2})\]")
+GENERATION_UNAVAILABLE = (
+    "Answers are temporarily unavailable. The sources found for your question are shown below."
+)
 BUDGET_EXHAUSTED = (
     "This demo has reached its daily question limit. Previously asked questions are still "
     "answered from the cache; please try again tomorrow."
@@ -104,6 +107,13 @@ class RAGService:
             except LLMRefusal as e:
                 log.warning("refusal tenant=%s: %s", tenant_id, e)
                 yield {"type": "error", "message": "The model declined to answer this question."}
+                return
+            except Exception:  # noqa: BLE001 - missing key, no credit, provider outage...
+                # Never surface provider internals (or a broken stream) to visitors. Operators
+                # see the full traceback in the logs and the error counter in /metrics.
+                log.exception("generation failed tenant=%s", tenant_id)
+                LLM_ERRORS.inc()
+                yield {"type": "error", "message": GENERATION_UNAVAILABLE}
                 return
             t["generate"] = round((time.perf_counter() - gen_start) * 1000, 2)
 

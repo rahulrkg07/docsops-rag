@@ -16,6 +16,7 @@ CACHE_EVENTS = Counter("rag_cache_events_total", "Semantic cache outcomes", ["re
 INGEST_JOBS = Counter("rag_ingest_jobs_total", "Ingestion jobs by outcome", ["status"])
 EMBEDDINGS = Counter("rag_embeddings_total", "Chunk embeddings computed vs reused", ["kind"])
 LLM_TOKENS = Counter("rag_llm_tokens_total", "LLM tokens", ["direction"])
+LLM_ERRORS = Counter("rag_llm_errors_total", "Failed LLM calls (auth, credit, outage)")
 RATE_LIMITED = Counter("rag_rate_limited_total", "Requests rejected by the rate limiter")
 
 log = logging.getLogger("docsops")
