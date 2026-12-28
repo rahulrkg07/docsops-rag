@@ -13,7 +13,7 @@ Free tiers change. Check each provider's current limits when you sign up.
 
 ## 1. Postgres on Neon (about 3 minutes)
 
-1. Sign up at neon.tech and create a project (any region; pick the one closest to Render's region, e.g. US East / Ohio).
+1. Sign up at neon.com and create a project (any region; pick the one closest to Render's region, e.g. US East / Ohio).
 2. On the project dashboard, open **Connect**. **Turn off "Connection pooling"** so you get the *direct* connection string (its host does not contain `-pooler`).
 3. Copy the string. It looks like `postgresql://user:pass@ep-xxx.us-east-2.aws.neon.tech/neondb?sslmode=require&channel_binding=require`. You can paste it as-is: the app strips `channel_binding`, which its Postgres driver doesn't support.
 
